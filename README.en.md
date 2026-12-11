@@ -276,6 +276,10 @@ filters apply to the selected view. Open **資源趨勢** for the time series an
 statistics.
 
 **Three cards sit on top**: GPU, CPU and RAM, each with a pie of how much is in use. The
+GPU card also has a line of the card's own readings, the numbers `nvidia-smi` gives: VRAM
+used and total in MiB, the power it draws and its power limit, its temperature and its fan
+speed; `gq status` prints the same line under each card. A reading the card does not report
+(power, on many laptop cards) is left out. The
 CPU card also has a bar for every logical CPU, the two threads of a core side by side and
 P-cores apart from E-cores; hover over one for its load, clock and temperature. If the
 chip is slowing itself down because it is too hot, the card says so.

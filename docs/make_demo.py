@@ -54,12 +54,14 @@ EXTERNAL = 2100
 FAKE_PROCS = {}          # pid -> (pgid, vram_mb), and the card where that is not its job's first
 CARD_OF = {}             # pgid -> the card its job was put on; with one card, that one
 UTIL, TEMP = (71, 96, 38, 12), (74, 79, 63, 52)
+WATTS, FAN = (318.4, 431.7, 176.2, 71.3), (62, 84, 41, 30)     # of 450 W, and % of full speed
 def _card(pid):
     pgid, _, *card = FAKE_PROCS[pid]
     return card[0] if card else CARD_OF.get(pgid, 0)
 gq.gpu_info = lambda: [{"index": i, "uuid": f"GPU-demo-{i}", "name": "NVIDIA GeForce RTX 4090", "total": TOTAL,
                         "used": sum(v[1] for p, v in FAKE_PROCS.items() if _card(p) == i) + EXTERNAL * (i == 0),
-                        "util": UTIL[i % 4], "temp": TEMP[i % 4]} for i in range(CARDS)]
+                        "util": UTIL[i % 4], "temp": TEMP[i % 4], "power": WATTS[i % 4], "power_limit": 450.0,
+                        "fan": float(FAN[i % 4])} for i in range(CARDS)]
 def _fake_gpu_procs(gpus):
     procs = {pid: {_card(pid): mb} for pid, (_, mb, *_) in FAKE_PROCS.items()}
     procs[4242] = {0: EXTERNAL}  # a process outside the queue, as on a real desktop

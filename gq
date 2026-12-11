@@ -151,27 +151,48 @@ def db():
 
 
 # ------------------------------------------------------------ resource probes
+_GPU_MORE = [True]       # False once this nvidia-smi has turned down the readings past the first seven
+
+
+def _reading(text):
+    """What nvidia-smi gave for a reading, as a number: None for '[N/A]' and the like."""
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
 def gpu_info():
-    """[{index,uuid,name,total,used,util,temp}] -- empty list when there is no nvidia-smi."""
+    """[{index,uuid,name,total,used,util,temp,power,power_limit,fan}] -- empty list when there is no
+    nvidia-smi. Watts and fan are None on a card that does not tell them."""
     if not shutil.which("nvidia-smi"):
         return []
+    more = ",power.draw,power.limit,fan.speed" if _GPU_MORE[0] else ""
     try:
-        out = subprocess.run(
+        got = subprocess.run(
             ["nvidia-smi", "--query-gpu=index,uuid,name,memory.total,memory.used,utilization.gpu,"
-             "temperature.gpu",
+             "temperature.gpu" + more,
              "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=10).stdout
+            capture_output=True, text=True, timeout=10)
     except Exception:
         return []
+    if more and got.returncode and "not a valid field" in got.stdout + got.stderr:
+        _GPU_MORE[0] = False                 # an older nvidia-smi: ask only for what it has always known
+        return gpu_info()
+    after = 4 + more.count(",")              # how many numbers follow the name, which may hold a comma itself
     gpus = []
-    for line in out.strip().splitlines():
+    for line in got.stdout.strip().splitlines():
         p = [x.strip() for x in line.split(",")]
-        if len(p) < 6:
+        if len(p) < 3 + after:
             continue
+        tail = p[-after:]
         try:
-            gpus.append({"index": int(p[0]), "uuid": p[1], "name": p[2], "total": int(p[3]),
-                         "used": int(p[4]), "util": int(p[5]),
-                         "temp": int(p[6]) if p[6:] and p[6].isdigit() else None})
+            gpus.append({"index": int(p[0]), "uuid": p[1], "name": ", ".join(p[2:-after]), "total": int(tail[0]),
+                         "used": int(tail[1]), "util": int(tail[2]),
+                         "temp": int(tail[3]) if tail[3].isdigit() else None,
+                         "power": _reading(tail[4]) if more else None,
+                         "power_limit": _reading(tail[5]) if more else None,
+                         "fan": _reading(tail[6]) if more else None})
         except ValueError:
             continue
     return gpus
@@ -781,6 +802,7 @@ def capacity(con):
             "effective_used": used, "free": max(0, free), "util": g["util"],
             "gq_actual": gq_actual, "external": ext,
             "name": g["name"], "jobs": [j["id"] for j in here], "temp": g.get("temp"),
+            "power": g.get("power"), "power_limit": g.get("power_limit"), "fan": g.get("fan"),
         }
 
     si = sys_info()
@@ -2331,6 +2353,7 @@ button.danger:hover{border-color:var(--red);color:var(--red)}
 .bar{height:7px;background:var(--panel2);border-radius:var(--r-bar);overflow:hidden;margin:9px 0 6px;display:flex}
 .bar i{display:block;height:100%}
 .legend{font-size:10.5px;color:var(--dim);display:flex;gap:11px;flex-wrap:wrap}
+.legend.readings{row-gap:2px;font-variant-numeric:tabular-nums}
 .sq{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:4px;vertical-align:middle}
 .warn{margin-top:7px;font-size:11px;color:var(--yel);border-top:1px dashed var(--line);
 padding-top:6px;line-height:1.5;word-break:keep-all;overflow-wrap:anywhere}
@@ -7911,7 +7934,10 @@ function render(){
   for(const [i,g] of Object.entries(s.gpus)){
     const real=g.gq_actual||0, ext=g.external||0, resv=Math.max(0,g.committed-real);
     const pc=x=>Math.max(0,Math.min(100,x/g.total*100));
-    cards+=`<div class="card gpu-card"><h2>GPU ${i} · ${esc(g.name.replace("NVIDIA GeForce ",""))}</h2>
+    const read=`<span title="nvidia-smi 回報的已用／總量，佇列外的行程和驅動自己佔的都算在內">VRAM ${g.used_reported}/${g.total} MiB</span>`+
+      (g.power!=null?`<span title="目前功耗${g.power_limit?"／功耗上限":""}">${Math.round(g.power)}${g.power_limit?"/"+Math.round(g.power_limit):""} W</span>`:"")+
+      (g.temp!=null?`<span title="GPU 溫度">${g.temp}°C</span>`:"")+(g.fan!=null?`<span title="風扇轉速">風扇 ${Math.round(g.fan)}%</span>`:"");
+    cards+=`<div class="card gpu-card"><h2 title="${esc(g.name)}">GPU ${i} · ${esc(g.name.replace("NVIDIA GeForce ",""))}</h2>
      <div class="big">${digits(G(g.free))} <small>GiB 可分配</small></div>${gauge("gpu",g.util)}
      <div class="bar">
       <i style="width:${pc(real)}%;background:var(--vram-used)" title="gq 實際使用"></i>
@@ -7921,6 +7947,7 @@ function render(){
       <span><span class="sq" style="background:var(--vram-used)"></span>實際使用 ${G(real)}G</span>
       <span><span class="sq" style="background:var(--idle-bg)"></span>閒置保留 ${G(resv)}G</span>
       <span><span class="sq" style="background:var(--vram-external)"></span>外部 ${G(ext)}G</span></div>
+     <div class="legend readings">${read}</div>
      </div>`}
   const cpuFree=Math.max(0,s.cpu_cap-s.cpu_committed);
   const c=s.cpu, clock=c?Math.max(0,...c.cores.map(x=>x.mhz||0)):0;
@@ -9438,6 +9465,14 @@ def render_status(color=True):
         out.append(f"  GPU{idx} {name[:20]:<20} [{bar}] "
                    f"{g['free']/1024:5.1f}G free  gq {g['committed']/1024:.1f}G  "
                    f"ext {ext/1024:.1f}G  util {g['util']}%")
+        read = [f"{g['used_reported']}/{g['total']} MiB"]      # as nvidia-smi counts it, the driver's share included
+        if g.get("power") is not None:
+            read.append(f"{g['power']:.0f}" + (f"/{g['power_limit']:.0f}" if g.get("power_limit") else "") + " W")
+        if g.get("temp") is not None:
+            read.append(f"{g['temp']}°C")
+        if g.get("fan") is not None:
+            read.append(f"fan {g['fan']:.0f}%")
+        out.append(C(DIM, "       " + "  ·  ".join(read)))
     sw = s.get("swap_total_gb") or 0
     swtxt = ""
     if sw:
