@@ -1,0 +1,9 @@
+# runtime state never belongs in the repo: it holds job history,
+# absolute paths of private research projects, and captured environments
+.gq/
+*.db
+*.db-wal
+*.db-shm
+*.log
+__pycache__/
+*.pyc
