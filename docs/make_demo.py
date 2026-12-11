@@ -9,6 +9,7 @@ probes so the numbers are reproducible, and serves it for a screenshot pass.
     python3 docs/make_demo.py --shoot    # ...and capture docs/images
     python3 docs/make_demo.py --gifs     # ...and film every theme's alert scenes into docs/images/scenes
     python3 docs/make_demo.py --gifs cat eva     # only those themes
+    python3 docs/make_demo.py --hero     # ...and film the page in every look, one wiped in over another
     python3 docs/make_demo.py --cards 4  # serve it as a machine of four GPUs
 
 Nothing here touches the live queue: it never starts the scheduler loop, so the
@@ -25,6 +26,8 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--shoot", action="store_true", help="capture docs/images and exit")
 ap.add_argument("--gifs", nargs="*", metavar="THEME",
                 help="film the alert scenes of every theme, or of those named, into docs/images/scenes and exit")
+ap.add_argument("--hero", action="store_true",
+                help="film the page in every look, one after another, into docs/images/hero.gif and exit")
 ap.add_argument("--cards", type=int, default=1, metavar="N",
                 help="invent a machine of N GPUs; the pictures of the README are of a machine of one")
 a = ap.parse_args()
@@ -397,7 +400,7 @@ else:
     sys.exit("dashboard did not come up")
 url = f"http://127.0.0.1:{bound}/"
 print(f"serving demo at {url}")
-if not a.shoot and a.gifs is None:
+if not a.shoot and a.gifs is None and not a.hero:
     print(f"demo dashboard on {url}   (Ctrl-C to stop)")
     try:
         while True:
@@ -409,7 +412,7 @@ time.sleep(1.5)
 CHROME = next((c for c in (shutil.which("google-chrome"), shutil.which("chromium"),
                            shutil.which("chromium-browser")) if c), None)
 if not CHROME:
-    sys.exit("no chrome binary found for --shoot or --gifs")
+    sys.exit("no chrome binary found for --shoot, --gifs or --hero")
 out = os.path.join(HERE, "images")
 os.makedirs(out, exist_ok=True)
 raw = {}
@@ -472,8 +475,8 @@ class Browser:
         self.call("Browser.close")
         self.proc.wait(timeout=30)
 
-def film(browser, theme, scheme):
-    """Every frame of that theme's scenes, shrunk, and which of the frames open a scene."""
+def show(browser, theme, scheme):
+    """The demo page in that look, come to rest, with the bar of alert switches shut so more of it shows."""
     browser.call("Page.navigate", url="about:blank")     # or the page is only handed a new fragment
     browser.call("Page.navigate", url=f"{url}#scheme={scheme}" + f"&theme={theme}" * (theme != "default"))
     for _ in range(150):
@@ -482,8 +485,12 @@ def film(browser, theme, scheme):
         time.sleep(.1)
     else:
         sys.exit(f"the demo page never came up for {theme}")
-    browser.js("showAlerts(false)")      # with the bar of switches shut, more of the page shows behind a scene
+    browser.js("showAlerts(false)")
     time.sleep(1.5)                      # its pies and bars are drawn by now
+
+def film(browser, theme, scheme):
+    """Every frame of that theme's scenes, shrunk, and which of the frames open a scene."""
+    show(browser, theme, scheme)
     frames, opens = [], []
     for kind in browser.js("Object.keys(ALERTS)"):
         opens.append(len(frames))
@@ -520,14 +527,48 @@ def gif(frames, opens, path):
     flat[0].save(path, save_all=True, append_images=flat[1:], loop=0, optimize=True, disposal=1,
                  duration=[STEP + REST * (n in opens) for n in range(len(flat))], palette=palette.getpalette()[:765])
 
+# ------------------------------------------------------------------ every look in one film
+# The page in the default look and in each theme, one wiped in over another, for the top of the README. A
+# look is kept in 255 colours of its own, and a frame of a wipe holds only the band that has just been
+# uncovered and leaves the rest of the screen as it was, so a look costs one picture however many steps
+# bring it in. The last wipe brings the first look back, so the loop has no seam.
+HERO, LEAN = (960, 600), 90              # the window the page is shown in; how far the edge of a wipe leans, px
+WIPE, HOLD = 8, 1300                     # frames to a wipe, at 50 ms each; ms a look then stays
+def hero(browser, path):
+    browser.call("Emulation.setDeviceMetricsOverride", width=HERO[0], height=HERO[1], deviceScaleFactor=1, mobile=False)
+    looks = []
+    for theme, scheme in FILMS:
+        show(browser, theme, scheme)
+        shot = base64.b64decode(browser.call("Page.captureScreenshot", format="png")["data"])
+        looks.append(Image.open(BytesIO(shot)).convert("RGB").quantize(255, dither=Image.Dither.NONE))
+    (w, h), ease = HERO, lambda t: t * t * (3 - 2 * t)
+    edge = [round(-LEAN + (w + 2 * LEAN) * ease(n / WIPE)) for n in range(WIPE + 1)]
+    frames, held = [looks[0]], [HOLD]
+    for look in looks[1:] + looks[:1]:
+        for was, now in zip(edge, edge[1:]):
+            band = Image.new("1", HERO, 0)
+            ImageDraw.Draw(band).polygon([(was + LEAN, 0), (now + LEAN, 0), (now - LEAN, h), (was - LEAN, h)], fill=1)
+            frame = Image.new("P", HERO, 255)            # 255: as it was
+            frame.putpalette(look.getpalette())
+            frame.paste(look, mask=band)
+            frame.info["transparency"] = 255
+            frames.append(frame)
+            held.append(50)
+        held[-1] = HOLD
+    held[-1] = 50                        # the first look is back, and the first frame is what holds it
+    frames[0].save(path, save_all=True, append_images=frames[1:], loop=0, disposal=1, duration=held)
+
 if a.gifs is not None:
-    from io import BytesIO
-    from PIL import Image, ImageChops
     unknown = sorted(set(a.gifs) - {theme for theme, _ in FILMS})
     if unknown:
         sys.exit(f"--gifs: no theme called {', '.join(unknown)}; there are {', '.join(theme for theme, _ in FILMS)}")
+if a.gifs is not None or a.hero:
+    from io import BytesIO
+    from PIL import Image, ImageChops, ImageDraw
+    browser = Browser("film")
+if a.gifs is not None:                   # before the hero, which makes the window its own size
     os.makedirs(os.path.join(out, "scenes"), exist_ok=True)
-    browser, size = Browser("film"), 0
+    size = 0
     for theme, scheme in FILMS:
         if a.gifs and theme not in a.gifs:
             continue
@@ -535,8 +576,12 @@ if a.gifs is not None:
         gif(*film(browser, theme, scheme), path)
         size += os.path.getsize(path)
         print(f"  scenes/{theme}.gif  {os.path.getsize(path) / 1e6:.1f} MB", flush=True)
-    browser.close()
     print(f"wrote the films, {size / 1e6:.1f} MB in all, to {os.path.join(out, 'scenes')}")
+if a.hero:
+    hero(browser, os.path.join(out, "hero.gif"))
+    print(f"  hero.gif  {os.path.getsize(os.path.join(out, 'hero.gif')) / 1e6:.1f} MB", flush=True)
+if a.gifs is not None or a.hero:
+    browser.close()
 if not a.shoot:
     sys.exit(0)
 
