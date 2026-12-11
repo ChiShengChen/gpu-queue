@@ -391,16 +391,6 @@ python3 docs/make_demo.py --cards 4   # ……當成一台有四張 GPU 的機�
 - 除了 `http_token` 之外，dashboard 沒有其他驗證機制。
 - Dashboard 的介面目前只有繁體中文。
 
-## 維護這份 checkout
-
-這個 repo 就是唯一的正本；安裝的路徑都是指回這裡的符號連結，所以在這裡改了 `gq`，下一次 `gq daemon restart` 之後 daemon 跑的就是新的。
-
-```
-~/.local/bin/gq              -> <repo>/gq
-~/.local/bin/gpu-queue       -> <repo>/gq
-~/.claude/hooks/gq_guard.py  -> <repo>/hooks/gq_guard.py
-```
-
 ## 授權
 
 MIT，見 [LICENSE](LICENSE)。`gq` 內嵌的字型採用 SIL Open Font License；作者與授權條文在 [docs/OFL.txt](docs/OFL.txt)。

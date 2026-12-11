@@ -599,17 +599,6 @@ and a live queue on the same machine is untouched.
 - The dashboard has no authentication beyond `http_token`.
 - The dashboard's interface is in Traditional Chinese only.
 
-## Maintaining this checkout
-
-The repo is the single source of truth; the installed paths are symlinks into it,
-so editing `gq` here changes what the daemon runs on the next `gq daemon restart`.
-
-```
-~/.local/bin/gq              -> <repo>/gq
-~/.local/bin/gpu-queue       -> <repo>/gq
-~/.claude/hooks/gq_guard.py  -> <repo>/hooks/gq_guard.py
-```
-
 ## License
 
 MIT, see [LICENSE](LICENSE). The fonts embedded in `gq` are under the SIL Open Font
